@@ -19,7 +19,24 @@ export interface ModelView {
   capabilities: string[];
   contextWindow?: number;
   customAlias?: string | null;
+  priority?: number;
   isEnabled: boolean;
+}
+
+export interface GatewaySettingsView {
+  enableKeyRotation: boolean;
+  enableProviderFailover: boolean;
+  keyCooldownSeconds: number;
+}
+
+export interface ProviderKeyView {
+  id: string;
+  providerId: string;
+  label: string;
+  prefix: string;
+  isEnabled: boolean;
+  cooldownUntil: number;
+  createdAt?: string;
 }
 
 export interface GatewayKeyView {
@@ -202,6 +219,7 @@ export const api = {
     capabilities?: string[];
     contextWindow?: number | null;
     customAlias?: string | null;
+    priority?: number | null;
     isEnabled?: boolean;
   }) {
     return fetchJson<{ message: string; model: ModelView }>(`${API_BASE}/api/admin/models`, {
@@ -210,11 +228,70 @@ export const api = {
     });
   },
 
-  async updateModel(slug: string, data: { customAlias?: string | null; isEnabled?: boolean }) {
+  async updateModel(
+    slug: string,
+    data: { customAlias?: string | null; priority?: number | null; isEnabled?: boolean }
+  ) {
     return fetchJson<{ message: string }>(`${API_BASE}/api/admin/models/${encodeURIComponent(slug)}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+  },
+
+  // Settings
+  async getSettings() {
+    return fetchJson<{ settings: GatewaySettingsView }>(`${API_BASE}/api/admin/settings`);
+  },
+
+  async updateSettings(data: Partial<GatewaySettingsView>) {
+    return fetchJson<{ message: string; settings: GatewaySettingsView }>(
+      `${API_BASE}/api/admin/settings`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  // Provider Key Pool
+  async getProviderKeys(providerId: string) {
+    return fetchJson<{ keys: ProviderKeyView[] }>(
+      `${API_BASE}/api/admin/providers/${encodeURIComponent(providerId)}/keys`
+    );
+  },
+
+  async addProviderKey(
+    providerId: string,
+    data: { label: string; apiKey: string; isEnabled?: boolean }
+  ) {
+    return fetchJson<{ message: string; key: ProviderKeyView }>(
+      `${API_BASE}/api/admin/providers/${encodeURIComponent(providerId)}/keys`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async updateProviderKey(
+    providerId: string,
+    keyId: string,
+    data: { label?: string; isEnabled?: boolean }
+  ) {
+    return fetchJson<{ message: string }>(
+      `${API_BASE}/api/admin/providers/${encodeURIComponent(providerId)}/keys/${encodeURIComponent(keyId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async deleteProviderKey(providerId: string, keyId: string) {
+    return fetchJson<{ message: string }>(
+      `${API_BASE}/api/admin/providers/${encodeURIComponent(providerId)}/keys/${encodeURIComponent(keyId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   // Gateway Keys

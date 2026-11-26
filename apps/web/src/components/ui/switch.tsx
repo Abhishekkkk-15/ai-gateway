@@ -1,14 +1,12 @@
 import React from 'react';
 import { cn } from '../../lib/utils.js';
 
-export interface SwitchProps {
+export interface SwitchProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onChange'> {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-  disabled?: boolean;
-  className?: string;
 }
 
-export function Switch({ checked, onCheckedChange, disabled = false, className }: SwitchProps) {
+export function Switch({ checked, onCheckedChange, disabled = false, className, ...props }: SwitchProps) {
   return (
     <button
       type="button"
@@ -21,6 +19,7 @@ export function Switch({ checked, onCheckedChange, disabled = false, className }
         checked ? 'bg-primary' : 'bg-muted',
         className
       )}
+      {...props}
     >
       <span
         className={cn(

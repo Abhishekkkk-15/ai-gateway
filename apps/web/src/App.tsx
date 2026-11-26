@@ -27,6 +27,9 @@ const PlaygroundPage = lazy(() =>
 const LogsPage = lazy(() =>
   import('./pages/LogsPage.js').then((module) => ({ default: module.LogsPage }))
 );
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage.js').then((module) => ({ default: module.SettingsPage }))
+);
 
 function RouteFallback() {
   return (
@@ -51,6 +54,7 @@ function AppRoutes() {
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/playground" element={<PlaygroundPage />} />
           <Route path="/logs" element={<LogsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </Suspense>

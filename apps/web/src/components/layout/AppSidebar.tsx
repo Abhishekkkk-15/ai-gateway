@@ -34,6 +34,7 @@ import {
   LogOut,
   ChevronsUpDown,
   Zap,
+  Settings,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -49,6 +50,7 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/keys', label: 'Gateway API Keys', icon: KeyRound },
   { path: '/playground', label: 'Playground', icon: Play },
   { path: '/logs', label: 'Telemetry Logs', icon: ScrollText },
+  { path: '/settings', label: 'Settings', icon: Settings },
 ];
 
 export function AppSidebar({
