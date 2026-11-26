@@ -249,4 +249,97 @@ describe('RoutingCache Unit & Resolution Tests', () => {
     expect(explanation).toContain('Available active models include: groq/llama-3.3-70b-versatile');
     expect(explanation).toContain('GET /v1/models');
   });
+
+  it('resolves multiple providers sharing an alias sorted by priority, while pinning explicit slugs', async () => {
+    const cache = new RoutingCache(null, masterSecret, registry);
+    const adapter = registry.getGenericAdapter();
+
+    cache.setModelForTesting('nvidia/meta/llama-3.3-70b-instruct', {
+      model: {
+        id: 'meta/llama-3.3-70b-instruct',
+        providerId: 'nvidia',
+        slug: 'nvidia/meta/llama-3.3-70b-instruct',
+        displayName: 'NVIDIA Llama 3.3 70B',
+        capabilities: ['chat'],
+        priority: 20,
+        isEnabled: true,
+      },
+      provider: {
+        id: 'nvidia',
+        name: 'NVIDIA NIM',
+        adapterType: 'openai-compatible',
+        apiKey: 'nv-key-1',
+        isEnabled: true,
+      },
+      adapter,
+    });
+
+    cache.setModelForTesting('groq/llama-3.3-70b-versatile', {
+      model: {
+        id: 'llama-3.3-70b-versatile',
+        providerId: 'groq',
+        slug: 'groq/llama-3.3-70b-versatile',
+        displayName: 'Groq Llama 3.3 70B',
+        capabilities: ['chat'],
+        priority: 10,
+        isEnabled: true,
+      },
+      provider: {
+        id: 'groq',
+        name: 'Groq',
+        adapterType: 'openai-compatible',
+        apiKey: 'groq-key-1',
+        isEnabled: true,
+      },
+      adapter,
+    });
+
+    cache.setAliasForTesting('llama-3.3-70b', 'nvidia/meta/llama-3.3-70b-instruct');
+    cache.setAliasForTesting('llama-3.3-70b', 'groq/llama-3.3-70b-versatile');
+
+    // Shared alias returns both routes sorted by priority (10 then 20)
+    const multiRoutes = cache.resolveRoutes('llama-3.3-70b');
+    expect(multiRoutes.map((r) => r.model.slug)).toEqual([
+      'groq/llama-3.3-70b-versatile',
+      'nvidia/meta/llama-3.3-70b-instruct',
+    ]);
+
+    // Explicit slug pins to that exact provider only
+    const pinnedRoutes = cache.resolveRoutes('nvidia/meta/llama-3.3-70b-instruct');
+    expect(pinnedRoutes.map((r) => r.model.slug)).toEqual(['nvidia/meta/llama-3.3-70b-instruct']);
+
+    // When provider failover is disabled, shared alias returns only the top-priority route
+    cache.setSettingsForTesting({ enableProviderFailover: false });
+    const singleRoutes = cache.resolveRoutes('llama-3.3-70b');
+    expect(singleRoutes.map((r) => r.model.slug)).toEqual(['groq/llama-3.3-70b-versatile']);
+  });
+
+  it('rotates provider keys round-robin, skips 429 cooldown keys, and respects enableKeyRotation toggle', () => {
+    const cache = new RoutingCache(null, masterSecret, registry);
+    cache.setProviderKeysForTesting('groq', [
+      { id: 'k1', label: 'Key 1', apiKey: 'gsk_1' },
+      { id: 'k2', label: 'Key 2', apiKey: 'gsk_2' },
+      { id: 'k3', label: 'Key 3', apiKey: 'gsk_3' },
+    ]);
+
+    // Round-robin rotation
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_1');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_2');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_3');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_1');
+
+    // Cooldown on k2 with Retry-After: "5"
+    cache.markKeyCooldown('groq', 'k2', '5');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_3');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_1');
+
+    // Excluding k1 and k3 leaves no healthy keys (k2 is in cooldown)
+    const excluded = new Set(['k1', 'k3']);
+    expect(cache.acquireProviderKey('groq', excluded)).toBeNull();
+
+    // Turning key rotation OFF always returns the first enabled key
+    cache.setSettingsForTesting({ enableKeyRotation: false });
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_1');
+    expect(cache.acquireProviderKey('groq')?.apiKey).toBe('gsk_1');
+  });
 });
