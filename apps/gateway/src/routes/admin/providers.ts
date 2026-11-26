@@ -1,10 +1,14 @@
 import type { FastifyPluginAsync } from 'fastify';
+import crypto from 'node:crypto';
 import { authenticateAdmin } from './auth.js';
 import {
   providersTable,
+  providerKeysTable,
   modelsTable,
   encryptSecret,
+  decryptSecret,
   eq,
+  and,
   type InsertProviderRow,
   type InsertModelRow,
 } from '@ai-gateway/db';
@@ -292,6 +296,176 @@ export const adminProvidersRoutes: FastifyPluginAsync = async (fastify) => {
         const message = err instanceof Error ? err.message : 'Failed to sync models';
         return reply.status(500).send({ error: message });
       }
+    }
+  );
+
+  // =========================================================================
+  // PROVIDER API KEY POOL MANAGEMENT (Multi-key round robin & cooldowns)
+  // =========================================================================
+
+  // GET /api/admin/providers/:id/keys
+  fastify.get<{ Params: { id: string } }>(
+    '/api/admin/providers/:id/keys',
+    { preHandler: authenticateAdmin },
+    async (request) => {
+      const { id } = request.params;
+      const liveStatuses = new Map(
+        fastify.routingCache.getProviderKeyStatuses(id).map((s) => [s.id, s])
+      );
+
+      if (fastify.db) {
+        const rows = await fastify.db
+          .select()
+          .from(providerKeysTable)
+          .where(eq(providerKeysTable.providerId, id));
+
+        return {
+          keys: rows.map((r) => {
+            let prefix = '••••';
+            try {
+              const raw = decryptSecret(r.encryptedApiKey, fastify.appConfig.masterSecret);
+              prefix =
+                raw.length > 10
+                  ? `${raw.slice(0, 6)}...${raw.slice(-4)}`
+                  : `${raw.slice(0, 3)}...`;
+            } catch {
+              // ignore decryption errors for display
+            }
+            return {
+              id: r.id,
+              providerId: r.providerId,
+              label: r.label,
+              prefix,
+              isEnabled: r.isEnabled,
+              cooldownUntil: liveStatuses.get(r.id)?.cooldownUntil || 0,
+              createdAt: r.createdAt,
+            };
+          }),
+        };
+      }
+
+      // In-memory testing fallback (never expose raw key)
+      return {
+        keys: fastify.routingCache.getProviderKeyStatuses(id).map((s) => ({
+          id: s.id,
+          providerId: id,
+          label: s.label,
+          prefix: '••••',
+          isEnabled: s.isEnabled,
+          cooldownUntil: s.cooldownUntil,
+          createdAt: new Date().toISOString(),
+        })),
+      };
+    }
+  );
+
+  // POST /api/admin/providers/:id/keys
+  fastify.post<{
+    Params: { id: string };
+    Body: { label?: string; apiKey?: string; isEnabled?: boolean };
+  }>('/api/admin/providers/:id/keys', { preHandler: authenticateAdmin }, async (request, reply) => {
+    const { id } = request.params;
+    const body = request.body || {};
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+    const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'API Key';
+
+    if (!apiKey) {
+      return reply.status(400).send({ error: 'API key is required.' });
+    }
+    if (!fastify.db) {
+      return reply.status(503).send({ error: 'Database not connected.' });
+    }
+
+    const existingProvider = await fastify.db
+      .select()
+      .from(providersTable)
+      .where(eq(providersTable.id, id))
+      .limit(1);
+
+    if (existingProvider.length === 0) {
+      return reply.status(404).send({ error: `Provider '${id}' not found. Save the provider first.` });
+    }
+
+    const keyId = crypto.randomUUID();
+    const encryptedApiKey = encryptSecret(apiKey, fastify.appConfig.masterSecret);
+    const prefix =
+      apiKey.length > 10 ? `${apiKey.slice(0, 6)}...${apiKey.slice(-4)}` : `${apiKey.slice(0, 3)}...`;
+
+    await fastify.db.insert(providerKeysTable).values({
+      id: keyId,
+      providerId: id,
+      label,
+      encryptedApiKey,
+      isEnabled: body.isEnabled !== false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await fastify.routingCache.hydrate();
+
+    return reply.status(201).send({
+      message: 'Provider API key added to pool.',
+      key: {
+        id: keyId,
+        providerId: id,
+        label,
+        prefix,
+        isEnabled: body.isEnabled !== false,
+        cooldownUntil: 0,
+      },
+    });
+  });
+
+  // PATCH /api/admin/providers/:id/keys/:keyId
+  fastify.patch<{
+    Params: { id: string; keyId: string };
+    Body: { label?: string; isEnabled?: boolean };
+  }>(
+    '/api/admin/providers/:id/keys/:keyId',
+    { preHandler: authenticateAdmin },
+    async (request, reply) => {
+      const { id, keyId } = request.params;
+      const body = request.body || {};
+      if (!fastify.db) {
+        return reply.status(503).send({ error: 'Database not connected.' });
+      }
+
+      const updates: Partial<typeof providerKeysTable.$inferInsert> = {
+        updatedAt: new Date(),
+      };
+      if (typeof body.label === 'string' && body.label.trim()) {
+        updates.label = body.label.trim();
+      }
+      if (typeof body.isEnabled === 'boolean') {
+        updates.isEnabled = body.isEnabled;
+      }
+
+      await fastify.db
+        .update(providerKeysTable)
+        .set(updates)
+        .where(and(eq(providerKeysTable.id, keyId), eq(providerKeysTable.providerId, id)));
+
+      await fastify.routingCache.hydrate();
+      return { message: 'Provider key updated.' };
+    }
+  );
+
+  // DELETE /api/admin/providers/:id/keys/:keyId
+  fastify.delete<{ Params: { id: string; keyId: string } }>(
+    '/api/admin/providers/:id/keys/:keyId',
+    { preHandler: authenticateAdmin },
+    async (request, reply) => {
+      const { id, keyId } = request.params;
+      if (!fastify.db) {
+        return reply.status(503).send({ error: 'Database not connected.' });
+      }
+
+      await fastify.db
+        .delete(providerKeysTable)
+        .where(and(eq(providerKeysTable.id, keyId), eq(providerKeysTable.providerId, id)));
+
+      await fastify.routingCache.hydrate();
+      return { message: 'Provider key removed from pool.' };
     }
   );
 

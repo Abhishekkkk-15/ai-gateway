@@ -47,6 +47,7 @@ export const adminModelsRoutes: FastifyPluginAsync = async (fastify) => {
       capabilities?: string[];
       contextWindow?: number | string | null;
       customAlias?: string | null;
+      priority?: number | string | null;
       isEnabled?: boolean;
     };
   }>('/api/admin/models', { preHandler: authenticateAdmin }, async (request, reply) => {
@@ -139,6 +140,14 @@ export const adminModelsRoutes: FastifyPluginAsync = async (fastify) => {
         ? body.displayName.trim()
         : modelId;
 
+    const parsedPriority =
+      body.priority === null || body.priority === undefined || body.priority === ''
+        ? 100
+        : Number(body.priority);
+    const priority = Number.isFinite(parsedPriority)
+      ? Math.max(0, Math.floor(parsedPriority))
+      : 100;
+
     const payload: InsertModelRow = {
       slug,
       modelId,
@@ -147,6 +156,7 @@ export const adminModelsRoutes: FastifyPluginAsync = async (fastify) => {
       capabilities,
       contextWindow,
       customAlias,
+      priority,
       isEnabled: body.isEnabled !== false,
       updatedAt: new Date(),
     };
@@ -176,10 +186,10 @@ export const adminModelsRoutes: FastifyPluginAsync = async (fastify) => {
   // PATCH /api/admin/models/*
   fastify.patch<{
     Params: { '*': string };
-    Body: { customAlias?: string | null; isEnabled?: boolean };
+    Body: { customAlias?: string | null; priority?: number | string | null; isEnabled?: boolean };
   }>('/api/admin/models/*', { preHandler: authenticateAdmin }, async (request, reply) => {
     const slug = request.params['*'];
-    const { customAlias, isEnabled } = request.body || {};
+    const { customAlias, priority, isEnabled } = request.body || {};
 
     if (!slug) {
       return reply.status(400).send({ error: 'Model slug is required.' });
@@ -195,6 +205,13 @@ export const adminModelsRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (customAlias !== undefined) {
       updates.customAlias = customAlias ? customAlias.trim().toLowerCase() : null;
+    }
+
+    if (priority !== undefined && priority !== null && priority !== '') {
+      const parsedPriority = Number(priority);
+      if (Number.isFinite(parsedPriority)) {
+        updates.priority = Math.max(0, Math.floor(parsedPriority));
+      }
     }
 
     if (isEnabled !== undefined) {

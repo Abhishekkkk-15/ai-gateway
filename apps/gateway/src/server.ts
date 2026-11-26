@@ -41,6 +41,7 @@ import { adminProvidersRoutes } from './routes/admin/providers.js';
 import { adminModelsRoutes } from './routes/admin/models.js';
 import { adminGatewayKeysRoutes } from './routes/admin/gateway-keys.js';
 import { adminLogsRoutes } from './routes/admin/logs.js';
+import { adminSettingsRoutes } from './routes/admin/settings.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -163,6 +164,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   await app.register(adminModelsRoutes);
   await app.register(adminGatewayKeysRoutes);
   await app.register(adminLogsRoutes);
+  await app.register(adminSettingsRoutes);
 
   // Static Frontend Serving in Production if built apps/web/dist exists
   const webDistPath = path.resolve(process.cwd(), '../web/dist');
