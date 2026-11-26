@@ -47,15 +47,15 @@ export const v1ResponsesRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(400).send(createStatelessUnsupportedError(STATELESS_MSG));
       }
 
-      const route = fastify.routingCache.resolveModel(body.model);
-      if (!route) {
+      const routes = fastify.routingCache.resolveRoutes(body.model);
+      if (routes.length === 0) {
         const errorMsg = fastify.routingCache.explainMissingModel(body.model);
         return reply.status(404).send(
           createOpenAIError(errorMsg, 404, 'invalid_request_error', 'model_not_found')
         );
       }
 
-      const { model, provider, adapter } = route;
+      const { model, provider, adapter } = routes[0];
 
       const abortController = new AbortController();
       request.raw.on('close', () => {
@@ -72,6 +72,8 @@ export const v1ResponsesRoutes: FastifyPluginAsync = async (fastify) => {
           model,
           provider,
           adapter,
+          routes,
+          routingCache: fastify.routingCache,
           input: body.input,
           instructions: body.instructions,
           stream: body.stream,

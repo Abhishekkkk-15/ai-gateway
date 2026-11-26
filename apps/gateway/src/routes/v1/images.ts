@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { authenticateGatewayKey } from './auth.js';
 import { createOpenAIError, type OpenAIImageGenerateRequest } from '@ai-gateway/core';
+import { executeWithFailover } from '../../services/failover.js';
 
 export const v1ImagesRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /v1/images/generations
@@ -23,9 +24,9 @@ export const v1ImagesRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const requestedModel = body.model || 'dall-e-3';
-      const route = fastify.routingCache.resolveModel(requestedModel);
+      const routes = fastify.routingCache.resolveRoutes(requestedModel);
 
-      if (!route) {
+      if (routes.length === 0) {
         const errorMsg = fastify.routingCache.explainMissingModel(requestedModel);
         return reply.status(404).send(
           createOpenAIError(
@@ -37,7 +38,6 @@ export const v1ImagesRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const { model, provider, adapter } = route;
       const gatewayKeyId = (request as unknown as { gatewayKeyId?: string }).gatewayKeyId;
 
       // Handle client disconnect abortion
@@ -51,19 +51,28 @@ export const v1ImagesRoutes: FastifyPluginAsync = async (fastify) => {
         request.signal.addEventListener('abort', () => abortController.abort());
       }
 
-      const upstreamPayload: OpenAIImageGenerateRequest = {
-        ...body,
-        model: model.id,
-      };
-
       try {
-        const upstreamResponse = await (adapter.generateImages
-          ? adapter.generateImages(upstreamPayload, provider, abortController.signal)
-          : fastify.providerRegistry.getGenericAdapter().generateImages!(
-              upstreamPayload,
-              provider,
-              abortController.signal
-            ));
+        const failoverResult = await executeWithFailover({
+          routingCache: fastify.routingCache,
+          routes,
+          signal: abortController.signal,
+          execute: (attemptRoute, attemptProvider) => {
+            const upstreamPayload: OpenAIImageGenerateRequest = {
+              ...body,
+              model: attemptRoute.model.id,
+            };
+            return attemptRoute.adapter.generateImages
+              ? attemptRoute.adapter.generateImages(upstreamPayload, attemptProvider, abortController.signal)
+              : fastify.providerRegistry.getGenericAdapter().generateImages!(
+                  upstreamPayload,
+                  attemptProvider,
+                  abortController.signal
+                );
+          },
+        });
+
+        const { response: upstreamResponse, route: activeRoute } = failoverResult;
+        const { model, provider } = activeRoute;
 
         reply.status(upstreamResponse.status);
 

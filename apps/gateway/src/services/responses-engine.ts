@@ -7,6 +7,8 @@ import type {
   OpenAIChatMessage,
   OpenAIChatCompletionRequest,
 } from '@ai-gateway/core';
+import type { ResolvedRoute, RoutingCache } from '../cache/routing-cache.js';
+import { executeWithFailover } from './failover.js';
 
 export interface OpenAIResponseObject {
   id: string;
@@ -186,6 +188,8 @@ export class ResponsesEngineService {
     model: UnifiedModel;
     provider: ProviderConfig;
     adapter: ProviderAdapter;
+    routes?: ResolvedRoute[];
+    routingCache?: RoutingCache;
     input: string | unknown[];
     instructions?: string;
     stream?: boolean;
@@ -208,27 +212,43 @@ export class ResponsesEngineService {
       throw new Error(`Provider adapter ${params.adapter.id} does not support chatCompletions.`);
     }
 
-    const chatRequest: OpenAIChatCompletionRequest = {
+    const baseChatRequest: OpenAIChatCompletionRequest = {
       model: params.model.id,
       messages,
       stream: params.stream,
     };
-    if (params.temperature !== undefined) chatRequest.temperature = params.temperature;
+    if (params.temperature !== undefined) baseChatRequest.temperature = params.temperature;
     if (params.maxOutputTokens !== undefined) {
-      chatRequest.max_tokens = params.maxOutputTokens;
-      chatRequest.max_completion_tokens = params.maxOutputTokens;
+      baseChatRequest.max_tokens = params.maxOutputTokens;
+      baseChatRequest.max_completion_tokens = params.maxOutputTokens;
     }
-    if (params.tools !== undefined) chatRequest.tools = params.tools;
-    if (params.toolChoice !== undefined) chatRequest.tool_choice = params.toolChoice;
+    if (params.tools !== undefined) baseChatRequest.tools = params.tools;
+    if (params.toolChoice !== undefined) baseChatRequest.tool_choice = params.toolChoice;
     if (params.responseFormat !== undefined) {
-      chatRequest.response_format = params.responseFormat as OpenAIChatCompletionRequest['response_format'];
+      baseChatRequest.response_format = params.responseFormat as OpenAIChatCompletionRequest['response_format'];
     }
 
-    const upstreamResponse = await params.adapter.chatCompletions(
-      chatRequest,
-      params.provider,
-      params.signal
-    );
+    let upstreamResponse: Response;
+    if (params.routingCache && params.routes && params.routes.length > 0) {
+      const failoverResult = await executeWithFailover({
+        routingCache: params.routingCache,
+        routes: params.routes.filter((r) => Boolean(r.adapter.chatCompletions)),
+        signal: params.signal,
+        execute: (attemptRoute, attemptProvider) =>
+          attemptRoute.adapter.chatCompletions!(
+            { ...baseChatRequest, model: attemptRoute.model.id },
+            attemptProvider,
+            params.signal
+          ),
+      });
+      upstreamResponse = failoverResult.response;
+    } else {
+      upstreamResponse = await params.adapter.chatCompletions(
+        { ...baseChatRequest, model: params.model.id },
+        params.provider,
+        params.signal
+      );
+    }
 
     if (!upstreamResponse.ok) {
       const errText = await upstreamResponse.text().catch(() => 'Upstream completion error');

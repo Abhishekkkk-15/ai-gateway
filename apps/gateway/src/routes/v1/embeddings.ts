@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { authenticateGatewayKey } from './auth.js';
 import { createOpenAIError, type OpenAIEmbeddingRequest } from '@ai-gateway/core';
+import { executeWithFailover } from '../../services/failover.js';
 
 export const v1EmbeddingsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: OpenAIEmbeddingRequest }>(
@@ -37,8 +38,8 @@ export const v1EmbeddingsRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const route = fastify.routingCache.resolveModel(body.model);
-      if (!route) {
+      const routes = fastify.routingCache.resolveRoutes(body.model);
+      if (routes.length === 0) {
         const errorMsg = fastify.routingCache.explainMissingModel(body.model);
         return reply.status(404).send(
           createOpenAIError(
@@ -50,18 +51,19 @@ export const v1EmbeddingsRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const { model, provider, adapter } = route;
-      const gatewayKeyId = (request as unknown as { gatewayKeyId?: string }).gatewayKeyId;
-
-      if (!model.capabilities.includes('embeddings')) {
+      const capableRoutes = routes.filter((r) => r.model.capabilities.includes('embeddings'));
+      if (capableRoutes.length === 0) {
+        const primary = routes[0];
         return reply.status(400).send(
           createOpenAIError(
-            `Model '${model.slug}' does not support embeddings. Model capabilities: [${model.capabilities.join(', ')}].`,
+            `Model '${primary.model.slug}' does not support embeddings. Model capabilities: [${primary.model.capabilities.join(', ')}].`,
             400,
             'invalid_request_error'
           )
         );
       }
+
+      const gatewayKeyId = (request as unknown as { gatewayKeyId?: string }).gatewayKeyId;
 
       // Handle client disconnect abortion
       const abortController = new AbortController();
@@ -74,20 +76,31 @@ export const v1EmbeddingsRoutes: FastifyPluginAsync = async (fastify) => {
         request.signal.addEventListener('abort', () => abortController.abort());
       }
 
-      // Prepare request for upstream provider (use upstream provider's internal model.id)
-      const upstreamPayload: OpenAIEmbeddingRequest = {
-        ...body,
-        model: model.id,
-      };
+      let activeRoute = capableRoutes[0];
 
       try {
-        const upstreamResponse = await (adapter.createEmbeddings
-          ? adapter.createEmbeddings(upstreamPayload, provider, abortController.signal)
-          : fastify.providerRegistry.getGenericAdapter().createEmbeddings!(
-              upstreamPayload,
-              provider,
-              abortController.signal
-            ));
+        const failoverResult = await executeWithFailover({
+          routingCache: fastify.routingCache,
+          routes: capableRoutes,
+          signal: abortController.signal,
+          execute: (attemptRoute, attemptProvider) => {
+            const upstreamPayload: OpenAIEmbeddingRequest = {
+              ...body,
+              model: attemptRoute.model.id,
+            };
+            return attemptRoute.adapter.createEmbeddings
+              ? attemptRoute.adapter.createEmbeddings(upstreamPayload, attemptProvider, abortController.signal)
+              : fastify.providerRegistry.getGenericAdapter().createEmbeddings!(
+                  upstreamPayload,
+                  attemptProvider,
+                  abortController.signal
+                );
+          },
+        });
+
+        activeRoute = failoverResult.route;
+        const upstreamResponse = failoverResult.response;
+        const { model, provider } = activeRoute;
 
         reply.status(upstreamResponse.status);
 
@@ -151,8 +164,8 @@ export const v1EmbeddingsRoutes: FastifyPluginAsync = async (fastify) => {
 
         fastify.telemetryQueue.enqueue({
           timestamp: new Date(),
-          modelSlug: model.slug,
-          providerId: provider.id,
+          modelSlug: activeRoute.model.slug,
+          providerId: activeRoute.provider.id,
           gatewayKeyId,
           statusCode: 500,
           isStreaming: false,

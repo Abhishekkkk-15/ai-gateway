@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { authenticateGatewayKey } from './auth.js';
 import { createOpenAIError, type OpenAIModerationRequest } from '@ai-gateway/core';
+import { executeWithFailover } from '../../services/failover.js';
 
 export const v1ModerationsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: OpenAIModerationRequest }>(
@@ -28,9 +29,9 @@ export const v1ModerationsRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const requestedModel = body.model || 'omni-moderation-latest';
-      const route = fastify.routingCache.resolveModel(requestedModel);
+      const routes = fastify.routingCache.resolveRoutes(requestedModel);
 
-      if (!route) {
+      if (routes.length === 0) {
         const errorMsg = fastify.routingCache.explainMissingModel(requestedModel);
         return reply.status(404).send(
           createOpenAIError(
@@ -42,7 +43,6 @@ export const v1ModerationsRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const { model, provider, adapter } = route;
       const gatewayKeyId = (request as unknown as { gatewayKeyId?: string }).gatewayKeyId;
 
       // Handle client disconnect abortion
@@ -56,19 +56,28 @@ export const v1ModerationsRoutes: FastifyPluginAsync = async (fastify) => {
         request.signal.addEventListener('abort', () => abortController.abort());
       }
 
-      const upstreamPayload: OpenAIModerationRequest = {
-        ...body,
-        model: model.id,
-      };
-
       try {
-        const upstreamResponse = await (adapter.createModeration
-          ? adapter.createModeration(upstreamPayload, provider, abortController.signal)
-          : fastify.providerRegistry.getGenericAdapter().createModeration!(
-              upstreamPayload,
-              provider,
-              abortController.signal
-            ));
+        const failoverResult = await executeWithFailover({
+          routingCache: fastify.routingCache,
+          routes,
+          signal: abortController.signal,
+          execute: (attemptRoute, attemptProvider) => {
+            const upstreamPayload: OpenAIModerationRequest = {
+              ...body,
+              model: attemptRoute.model.id,
+            };
+            return attemptRoute.adapter.createModeration
+              ? attemptRoute.adapter.createModeration(upstreamPayload, attemptProvider, abortController.signal)
+              : fastify.providerRegistry.getGenericAdapter().createModeration!(
+                  upstreamPayload,
+                  attemptProvider,
+                  abortController.signal
+                );
+          },
+        });
+
+        const { response: upstreamResponse, route: activeRoute } = failoverResult;
+        const { model, provider } = activeRoute;
 
         reply.status(upstreamResponse.status);
 

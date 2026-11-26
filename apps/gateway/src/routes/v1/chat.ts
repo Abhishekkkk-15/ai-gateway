@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { authenticateGatewayKey } from './auth.js';
 import { createOpenAIError, type OpenAIChatCompletionRequest } from '@ai-gateway/core';
 import { Readable } from 'node:stream';
+import { executeWithFailover } from '../../services/failover.js';
 
 export const v1ChatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{ Body: OpenAIChatCompletionRequest }>(
@@ -17,8 +18,8 @@ export const v1ChatRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const route = fastify.routingCache.resolveModel(body.model);
-      if (!route) {
+      const routes = fastify.routingCache.resolveRoutes(body.model);
+      if (routes.length === 0) {
         const errorMsg = fastify.routingCache.explainMissingModel(body.model);
         return reply.status(404).send(
           createOpenAIError(
@@ -30,7 +31,6 @@ export const v1ChatRoutes: FastifyPluginAsync = async (fastify) => {
         );
       }
 
-      const { model, provider, adapter } = route;
       const gatewayKeyId = (request as unknown as { gatewayKeyId?: string }).gatewayKeyId;
 
       // Handle client disconnect abortion
@@ -44,18 +44,34 @@ export const v1ChatRoutes: FastifyPluginAsync = async (fastify) => {
         request.signal.addEventListener('abort', () => abortController.abort());
       }
 
-      // Prepare request for upstream provider (use internal model.id).
       // Stored completions are not supported (ephemeral / Render-friendly) — strip `store`.
       const { store: _store, ...bodyWithoutStore } = body;
-      const upstreamPayload: OpenAIChatCompletionRequest = {
-        ...bodyWithoutStore,
-        model: model.id,
-      };
+
+      let activeRoute = routes[0];
 
       try {
-        const upstreamResponse = await (adapter.chatCompletions
-          ? adapter.chatCompletions(upstreamPayload, provider, abortController.signal)
-          : fastify.providerRegistry.getGenericAdapter().chatCompletions!(upstreamPayload, provider, abortController.signal));
+        const failoverResult = await executeWithFailover({
+          routingCache: fastify.routingCache,
+          routes,
+          signal: abortController.signal,
+          execute: (attemptRoute, attemptProvider) => {
+            const upstreamPayload: OpenAIChatCompletionRequest = {
+              ...bodyWithoutStore,
+              model: attemptRoute.model.id,
+            };
+            return attemptRoute.adapter.chatCompletions
+              ? attemptRoute.adapter.chatCompletions(upstreamPayload, attemptProvider, abortController.signal)
+              : fastify.providerRegistry.getGenericAdapter().chatCompletions!(
+                  upstreamPayload,
+                  attemptProvider,
+                  abortController.signal
+                );
+          },
+        });
+
+        activeRoute = failoverResult.route;
+        const upstreamResponse = failoverResult.response;
+        const { model, provider } = activeRoute;
 
         const contentType = upstreamResponse.headers.get('content-type') || 'application/json';
         const isStreaming = contentType.includes('text/event-stream') || Boolean(body.stream);
@@ -154,8 +170,8 @@ export const v1ChatRoutes: FastifyPluginAsync = async (fastify) => {
 
         fastify.telemetryQueue.enqueue({
           timestamp: new Date(),
-          modelSlug: model.slug,
-          providerId: provider.id,
+          modelSlug: activeRoute.model.slug,
+          providerId: activeRoute.provider.id,
           gatewayKeyId,
           statusCode: 500,
           isStreaming: false,

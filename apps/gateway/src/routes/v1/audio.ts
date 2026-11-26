@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { authenticateGatewayKey } from './auth.js';
 import { createOpenAIError, type OpenAISpeechRequest } from '@ai-gateway/core';
 import { Readable } from 'node:stream';
+import { executeWithFailover } from '../../services/failover.js';
 
 /** Experimental: audio is outside the curated chat/embeddings/images/responses catalog. */
 const EXPERIMENTAL_AUDIO_HEADER = 'experimental';
@@ -24,17 +25,34 @@ export const v1AudioRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Model or provider resolution (defaults to elevenlabs if unspecified or model matches)
       const requestedModel = body.model || 'eleven_flash_v2_5';
-      const route = fastify.routingCache.resolveModel(requestedModel);
+      const resolvedRoutes = fastify.routingCache.resolveRoutes(requestedModel);
 
-      // Resolve adapter & provider (routed model, or configured elevenlabs provider)
-      const adapter = route?.adapter || fastify.providerRegistry.get('elevenlabs') || fastify.providerRegistry.getGenericAdapter();
-      const provider = route?.provider || fastify.routingCache.getProvider('elevenlabs') || {
+      // Resolve adapter & provider (routed models, or configured elevenlabs provider)
+      const fallbackAdapter = fastify.providerRegistry.get('elevenlabs') || fastify.providerRegistry.getGenericAdapter();
+      const fallbackProvider = fastify.routingCache.getProvider('elevenlabs') || {
         id: 'elevenlabs',
         name: 'ElevenLabs',
         adapterType: 'elevenlabs',
         apiKey: '',
         isEnabled: true,
       };
+      const routes =
+        resolvedRoutes.length > 0
+          ? resolvedRoutes
+          : [
+              {
+                model: {
+                  id: requestedModel,
+                  providerId: fallbackProvider.id,
+                  slug: `${fallbackProvider.id}/${requestedModel}`,
+                  displayName: requestedModel,
+                  capabilities: ['tts'] as ['tts'],
+                  isEnabled: true,
+                },
+                provider: fallbackProvider,
+                adapter: fallbackAdapter,
+              },
+            ];
 
       const abortController = new AbortController();
       request.raw.on('close', () => {
@@ -47,20 +65,26 @@ export const v1AudioRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       try {
-        if (!adapter.synthesizeSpeech) {
+        if (!routes.some((r) => Boolean(r.adapter.synthesizeSpeech))) {
           return reply.status(400).send(
             createOpenAIError('Selected provider does not support speech synthesis.', 400, 'invalid_request_error')
           );
         }
 
-        const upstreamResponse = await adapter.synthesizeSpeech(
-          {
-            ...body,
-            model: route?.model.id || requestedModel,
-          },
-          provider,
-          abortController.signal
-        );
+        const { response: upstreamResponse } = await executeWithFailover({
+          routingCache: fastify.routingCache,
+          routes: routes.filter((r) => Boolean(r.adapter.synthesizeSpeech)),
+          signal: abortController.signal,
+          execute: (attemptRoute, attemptProvider) =>
+            attemptRoute.adapter.synthesizeSpeech!(
+              {
+                ...body,
+                model: attemptRoute.model.id,
+              },
+              attemptProvider,
+              abortController.signal
+            ),
+        });
 
         if (!upstreamResponse.ok) {
           const errText = await upstreamResponse.text().catch(() => 'Audio synthesis error');
