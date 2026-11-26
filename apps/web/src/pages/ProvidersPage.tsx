@@ -282,14 +282,14 @@ export function ProvidersPage() {
                   </FieldGroup>
                 </CardContent>
 
-                <CardFooter className="pt-2 flex items-center justify-between border-t border-border gap-2">
-                  <div className="flex items-center gap-1.5">
+                <CardFooter className="pt-3 flex flex-wrap items-center justify-between border-t border-border gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => handleSync(p)}
                       disabled={isSyncing || !p.isEnabled}
-                      className="text-xs"
+                      className="text-xs px-2.5"
                     >
                       {isSyncing ? <Spinner /> : <RefreshCw />}
                       {isSyncing ? 'Syncing...' : 'Sync Models'}
@@ -298,7 +298,7 @@ export function ProvidersPage() {
                       variant="ghost"
                       size="sm"
                       onClick={() => setKeyPoolProvider(p)}
-                      className="text-xs gap-1"
+                      className="text-xs gap-1 px-2"
                       title="Manage multi-key rotation pool"
                     >
                       <KeyRound className="size-3.5" />
@@ -309,7 +309,7 @@ export function ProvidersPage() {
                     size="sm"
                     onClick={() => handleSave(p)}
                     disabled={isUpdating}
-                    className="text-xs"
+                    className="text-xs ml-auto"
                   >
                     {isUpdating ? (
                       <>
