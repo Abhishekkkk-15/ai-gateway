@@ -60,6 +60,7 @@ export function AddModelDialog({
   const [capabilities, setCapabilities] = useState<string[]>(['chat']);
   const [contextWindow, setContextWindow] = useState<number | ''>('');
   const [customAlias, setCustomAlias] = useState('');
+  const [priority, setPriority] = useState<number>(100);
   const [isEnabled, setIsEnabled] = useState(true);
 
   // Sync default provider when passed or dialog opens
@@ -108,6 +109,7 @@ export function AddModelDialog({
     setCapabilities(['chat']);
     setContextWindow('');
     setCustomAlias('');
+    setPriority(100);
     setIsEnabled(true);
   };
 
@@ -119,6 +121,7 @@ export function AddModelDialog({
       capabilities?: string[];
       contextWindow?: number | null;
       customAlias?: string | null;
+      priority?: number | null;
       isEnabled?: boolean;
     }) => api.createModel(payload),
     onSuccess: (data) => {
@@ -160,6 +163,7 @@ export function AddModelDialog({
       capabilities,
       contextWindow: typeof contextWindow === 'number' ? contextWindow : null,
       customAlias: customAlias.trim() || null,
+      priority: Number.isFinite(priority) ? Math.max(0, Math.floor(priority)) : 100,
       isEnabled,
     });
   };
@@ -335,9 +339,27 @@ export function AddModelDialog({
                 className="h-9 font-mono text-xs"
               />
               <p className="text-[10px] text-muted-foreground">
-                Short alias that clients can call directly in API requests
+                Share the same alias across providers to enable automatic failover
               </p>
             </div>
+          </div>
+
+          {/* Failover Priority */}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="model-priority" className="text-xs font-semibold text-foreground">
+              Failover Priority
+            </Label>
+            <Input
+              id="model-priority"
+              type="number"
+              min={0}
+              value={priority}
+              onChange={(e) => setPriority(Math.max(0, parseInt(e.target.value || '100', 10)))}
+              className="h-9 w-32 font-mono text-xs"
+            />
+            <p className="text-[10px] text-muted-foreground">
+              Lower number = higher priority when multiple providers serve the same alias (default 100)
+            </p>
           </div>
 
           {/* Live Slug Preview */}

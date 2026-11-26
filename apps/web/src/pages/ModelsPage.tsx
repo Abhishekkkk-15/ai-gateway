@@ -82,6 +82,7 @@ export function ModelsPage() {
 
   // Inline editing state
   const [editingAliases, setEditingAliases] = useState<Record<string, string>>({});
+  const [editingPriorities, setEditingPriorities] = useState<Record<string, string>>({});
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [isAddingModel, setIsAddingModel] = useState(false);
 
@@ -129,6 +130,25 @@ export function ModelsPage() {
     const val = editingAliases[slug];
     if (val === undefined) return;
     aliasMutation.mutate({ slug, customAlias: val.trim() || null });
+  };
+
+  const priorityMutation = useMutation({
+    mutationFn: ({ slug, priority }: { slug: string; priority: number }) =>
+      api.updateModel(slug, { priority }),
+    onSuccess: (_, vars) => {
+      toast.success(`Priority set to ${vars.priority} for ${vars.slug}`);
+      void queryClient.invalidateQueries({ queryKey: ['models'] });
+    },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to update priority');
+    },
+  });
+
+  const handleSavePriority = (slug: string) => {
+    const raw = editingPriorities[slug];
+    if (raw === undefined) return;
+    const parsed = Math.max(0, Math.floor(Number(raw) || 100));
+    priorityMutation.mutate({ slug, priority: parsed });
   };
 
   const models = data?.models || [];
@@ -424,6 +444,7 @@ export function ModelsPage() {
               <TableHead>Provider</TableHead>
               <TableHead>Capabilities</TableHead>
               <TableHead>Context</TableHead>
+              <TableHead>Priority</TableHead>
               <TableHead>Routable Alias</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -457,7 +478,7 @@ export function ModelsPage() {
               ))
             ) : filteredModels.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="p-0">
+                <TableCell colSpan={8} className="p-0">
                   <Empty>
                     <EmptyHeader>
                       <EmptyMedia variant="icon">
@@ -556,6 +577,25 @@ export function ModelsPage() {
                     {/* Context Window */}
                     <TableCell className="font-mono text-xs text-muted-foreground">
                       {m.contextWindow ? `${Math.round(m.contextWindow / 1024)}k` : '—'}
+                    </TableCell>
+
+                    {/* Failover Priority (lower = tried first) */}
+                    <TableCell>
+                      <Input
+                        type="number"
+                        min={0}
+                        aria-label={`Priority for ${m.slug}`}
+                        value={editingPriorities[m.slug] ?? String(m.priority ?? 100)}
+                        onChange={(e) =>
+                          setEditingPriorities({ ...editingPriorities, [m.slug]: e.target.value })
+                        }
+                        onBlur={() => handleSavePriority(m.slug)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSavePriority(m.slug);
+                        }}
+                        className="h-7 w-20 text-xs font-mono py-0 px-2"
+                        title="Lower number = higher failover priority"
+                      />
                     </TableCell>
 
                     {/* Routable Alias Input with Saving Spinner Loading */}

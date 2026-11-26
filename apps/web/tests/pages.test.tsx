@@ -167,6 +167,7 @@ describe('Feature Pages (Playground, Logs & Models)', () => {
     expect(screen.getByText(/All Providers/i)).toBeDefined();
     expect(screen.getByText('All Capabilities')).toBeDefined();
     expect(screen.getByText('Sort: Slug (A-Z)')).toBeDefined();
+    expect(screen.getByText('Priority')).toBeDefined();
 
     // Wait for mock models to load
     await waitFor(() => {

@@ -39,7 +39,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from '../components/ui/dialog.js';
-import { Eye, EyeOff, RefreshCw, Plus, ShieldCheck, Server } from 'lucide-react';
+import { Eye, EyeOff, RefreshCw, Plus, ShieldCheck, Server, KeyRound } from 'lucide-react';
+import { ProviderKeyPoolDialog } from '../components/providers/ProviderKeyPoolDialog.js';
 
 export function ProvidersPage() {
   const queryClient = useQueryClient();
@@ -54,6 +55,7 @@ export function ProvidersPage() {
   const [customName, setCustomName] = useState('');
   const [customBaseUrl, setCustomBaseUrl] = useState('https://api.deepseek.com/v1');
   const [customApiKey, setCustomApiKey] = useState('');
+  const [keyPoolProvider, setKeyPoolProvider] = useState<ProviderView | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['providers'],
@@ -281,16 +283,28 @@ export function ProvidersPage() {
                 </CardContent>
 
                 <CardFooter className="pt-2 flex items-center justify-between border-t border-border gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleSync(p)}
-                    disabled={isSyncing || !p.isEnabled}
-                    className="text-xs"
-                  >
-                    {isSyncing ? <Spinner /> : <RefreshCw />}
-                    {isSyncing ? 'Syncing...' : 'Sync Models'}
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleSync(p)}
+                      disabled={isSyncing || !p.isEnabled}
+                      className="text-xs"
+                    >
+                      {isSyncing ? <Spinner /> : <RefreshCw />}
+                      {isSyncing ? 'Syncing...' : 'Sync Models'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setKeyPoolProvider(p)}
+                      className="text-xs gap-1"
+                      title="Manage multi-key rotation pool"
+                    >
+                      <KeyRound className="size-3.5" />
+                      Key Pool
+                    </Button>
+                  </div>
                   <Button
                     size="sm"
                     onClick={() => handleSave(p)}
@@ -312,6 +326,14 @@ export function ProvidersPage() {
           })}
         </div>
       )}
+
+      <ProviderKeyPoolDialog
+        provider={keyPoolProvider}
+        open={Boolean(keyPoolProvider)}
+        onOpenChange={(open) => {
+          if (!open) setKeyPoolProvider(null);
+        }}
+      />
 
       <Dialog open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>
         <DialogContent className="sm:max-w-md">
