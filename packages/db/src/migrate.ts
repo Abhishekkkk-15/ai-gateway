@@ -23,6 +23,18 @@ export async function initializeSchema(connectionString: string): Promise<void> 
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS provider_keys (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      encrypted_api_key TEXT NOT NULL,
+      is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
     CREATE TABLE IF NOT EXISTS models (
       slug TEXT PRIMARY KEY,
       model_id TEXT NOT NULL,
@@ -30,9 +42,28 @@ export async function initializeSchema(connectionString: string): Promise<void> 
       display_name TEXT NOT NULL,
       capabilities JSONB NOT NULL,
       context_window INTEGER,
-      custom_alias TEXT UNIQUE,
+      custom_alias TEXT,
+      priority INTEGER NOT NULL DEFAULT 100,
       is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `;
+
+  await sql`
+    ALTER TABLE models ADD COLUMN IF NOT EXISTS priority INTEGER NOT NULL DEFAULT 100;
+  `;
+
+  await sql`
+    ALTER TABLE models DROP CONSTRAINT IF EXISTS models_custom_alias_key;
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS gateway_settings (
+      id TEXT PRIMARY KEY,
+      enable_key_rotation BOOLEAN NOT NULL DEFAULT TRUE,
+      enable_provider_failover BOOLEAN NOT NULL DEFAULT TRUE,
+      key_cooldown_seconds INTEGER NOT NULL DEFAULT 60,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `;

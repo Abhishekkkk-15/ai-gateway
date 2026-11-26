@@ -9,7 +9,23 @@ export interface UnifiedModel {
   displayName: string;
   capabilities: ModelCapability[];
   contextWindow?: number;
+  priority?: number;          // lower value = higher failover priority (default 100)
   isEnabled: boolean;
+}
+
+export interface GatewaySettings {
+  enableKeyRotation: boolean;
+  enableProviderFailover: boolean;
+  keyCooldownSeconds: number;
+}
+
+export interface ProviderKeyEntry {
+  id: string;
+  providerId: string;
+  label: string;
+  apiKey: string;
+  isEnabled: boolean;
+  cooldownUntil: number;
 }
 
 export interface ProviderConfig {

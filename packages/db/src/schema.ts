@@ -14,6 +14,18 @@ export const providersTable = pgTable('providers', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const providerKeysTable = pgTable('provider_keys', {
+  id: text('id').primaryKey(),
+  providerId: text('provider_id')
+    .notNull()
+    .references(() => providersTable.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  encryptedApiKey: text('encrypted_api_key').notNull(),
+  isEnabled: boolean('is_enabled').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const modelsTable = pgTable('models', {
   slug: text('slug').primaryKey(), // e.g. 'groq/llama-3.3-70b-versatile'
   modelId: text('model_id').notNull(), // e.g. 'llama-3.3-70b-versatile'
@@ -23,9 +35,18 @@ export const modelsTable = pgTable('models', {
   displayName: text('display_name').notNull(),
   capabilities: jsonb('capabilities').$type<ModelCapability[]>().notNull(),
   contextWindow: integer('context_window'),
-  customAlias: text('custom_alias').unique(), // e.g. 'fast-chat'
+  customAlias: text('custom_alias'), // non-unique: multiple providers can share an alias for failover
+  priority: integer('priority').notNull().default(100), // lower value = higher priority
   isEnabled: boolean('is_enabled').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const gatewaySettingsTable = pgTable('gateway_settings', {
+  id: text('id').primaryKey(), // singleton 'default'
+  enableKeyRotation: boolean('enable_key_rotation').notNull().default(true),
+  enableProviderFailover: boolean('enable_provider_failover').notNull().default(true),
+  keyCooldownSeconds: integer('key_cooldown_seconds').notNull().default(60),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -204,8 +225,12 @@ export const runsTable = pgTable('runs', {
 
 export type ProviderRow = typeof providersTable.$inferSelect;
 export type InsertProviderRow = typeof providersTable.$inferInsert;
+export type ProviderKeyRow = typeof providerKeysTable.$inferSelect;
+export type InsertProviderKeyRow = typeof providerKeysTable.$inferInsert;
 export type ModelRow = typeof modelsTable.$inferSelect;
 export type InsertModelRow = typeof modelsTable.$inferInsert;
+export type GatewaySettingsRow = typeof gatewaySettingsTable.$inferSelect;
+export type InsertGatewaySettingsRow = typeof gatewaySettingsTable.$inferInsert;
 export type GatewayKeyRow = typeof gatewayKeysTable.$inferSelect;
 export type InsertGatewayKeyRow = typeof gatewayKeysTable.$inferInsert;
 export type RequestLogRow = typeof requestLogsTable.$inferSelect;
